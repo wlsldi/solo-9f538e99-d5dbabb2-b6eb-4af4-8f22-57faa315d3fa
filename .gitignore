@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.vo
+*.glob
+*.vok
+*.vos
+.DS_Store

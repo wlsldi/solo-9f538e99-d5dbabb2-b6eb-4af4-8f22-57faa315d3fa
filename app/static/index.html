@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>JIT 退出口入口值恢复分析器 · A/B/C 字节寄存器</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+      <rect x="2" y="2" width="28" height="28" rx="7" class="logo-bg"/>
+      <path d="M9 11h6M9 16h10M9 21h7" class="logo-line"/>
+      <circle cx="23" cy="11" r="2.4" class="logo-dot"/>
+      <circle cx="25" cy="21" r="2.4" class="logo-dot"/>
+    </svg>
+    <div>
+      <h1>JIT 退出口 · 入口值恢复分析器</h1>
+      <p class="subtitle">字节寄存器 A / B / C · 至多 12 条复制 / 清零 / 异或指令 · 快照与一次异或恢复 · 附无公理 Coq 证书</p>
+    </div>
+  </div>
+  <div class="topbar-meta">
+    <span id="coqc-badge" class="badge badge-muted">Coq 状态检测中…</span>
+    <a class="ghost-link" href="/api/health" target="_blank">/api/health</a>
+  </div>
+</header>
+
+<main class="layout">
+  <!-- ===================== 输入面板 ===================== -->
+  <section class="card input-card" aria-label="问题输入">
+    <div class="card-head">
+      <h2>① 指令序列</h2>
+      <span class="counter"><b id="instr-count">0</b>/12</span>
+    </div>
+    <p class="hint">异或指令把结果写回左操作数（<code>dst ^= src</code>）。按执行顺序排列。</p>
+    <div id="instr-list" class="instr-list"></div>
+    <button id="add-instr" class="btn btn-soft btn-block" type="button">＋ 添加指令</button>
+
+    <div class="card-head spaced">
+      <h2>② 退出点</h2>
+      <span class="counter"><b id="exit-count">0</b>/64</span>
+    </div>
+    <p class="hint">每个退出点标记在某条指令之后，并指定该处需要交还的入口寄存器值（<code>A₀/B₀/C₀</code>）。</p>
+    <div id="exit-list" class="exit-list"></div>
+    <button id="add-exit" class="btn btn-soft btn-block" type="button">＋ 添加退出点</button>
+
+    <div class="card-head spaced"><h2>③ 恢复约束</h2></div>
+    <label class="check-row">
+      <input type="checkbox" id="allow-xor" checked>
+      <span>允许把池中两个值<b>按位异或一次</b>（不勾选则只能直接取一个现场寄存器或快照值）</span>
+    </label>
+    <div class="field">
+      <label for="snap-policy">快照策略</label>
+      <select id="snap-policy">
+        <option value="auto">自动选择（禁用快照 / 留存 A / B / C 中取可行者）</option>
+        <option value="off">强制禁用快照</option>
+        <option value="A">固定：入口留存寄存器 A</option>
+        <option value="B">固定：入口留存寄存器 B</option>
+        <option value="C">固定：入口留存寄存器 C</option>
+      </select>
+      <p class="hint">快照在入口留存<b>一个</b>寄存器的原始字节，所有退出点共用同一份。</p>
+    </div>
+
+    <div class="actions">
+      <button id="analyze-btn" class="btn btn-primary" type="button">▶ 分析并生成证明</button>
+      <button id="reset-btn" class="btn btn-ghost" type="button">清空</button>
+    </div>
+    <div id="form-error" class="form-error" role="alert" hidden></div>
+
+    <div class="presets">
+      <h3>载入示例</h3>
+      <div id="preset-list" class="preset-list"></div>
+    </div>
+  </section>
+
+  <!-- ===================== 结果面板 ===================== -->
+  <section class="result-column" aria-live="polite">
+    <div id="result-empty" class="card empty-card">
+      <div class="empty-icon">⌁</div>
+      <h2>尚未分析</h2>
+      <p>在左侧编排指令与退出点，或直接载入一个示例，然后点击「分析并生成证明」。</p>
+      <p class="hint">页面会给出快照选择与每个退出点的恢复式；无解时给出穷尽枚举证明；每份结果都附带可由 <code>coqc</code> 独立校验、无额外公理的 Coq 证书。</p>
+    </div>
+
+    <div id="result-body" hidden></div>
+
+    <section class="card about-card">
+      <h2>形式化模型与校验方式</h2>
+      <ul class="about-list">
+        <li>每个字节寄存器是 8 个独立比特；复制、清零、整字节异或都不会发生比特间混合，因此任意程序点的寄存器值都是入口字节 <code>A₀,B₀,C₀</code> 的某个<b>整寄存器异或子集</b>。</li>
+        <li>求解器用 3 位掩码表示该子集（位 0/1/2 对应 A/B/C），掩码异或即 GF(2)³ 加法；恢复式的掩码等于目标单位掩码，当且仅当它对<b>任意入口字节</b>都成立。</li>
+        <li>恢复池 = 退出点现场的 <code>A[k],B[k],C[k]</code>，加上可选的全局入口快照 <code>Sᵣ</code>；文法为「取一个池值」或「两个不同池值异或一次」。</li>
+        <li>Coq 证书只使用核心 Prelude：字节=8 个 bool 的元组，附掩码模拟与字节仿真一致的归纳引理；有解时逐退出点证明恢复式等于目标入口字节，无解时对每种快照模式枚举阻塞退出点的全部合法表达式，并用可区分字节的分离引理证明无方案兼顾所有退出点。</li>
+      </ul>
+      <div class="verify-cmd">
+        <span>独立校验证书：</span><code>coqc bailout_recovery_certificate.v</code>
+        <span class="hint">（输出应为 <b>Closed under the global context</b>）</span>
+      </div>
+      <div class="verify-cmd">
+        <span>启动分析页：</span><code>docker compose up --build</code>
+        <span class="hint">然后打开 http://localhost:8080 ；镜像内已安装 Coq，页面会自动调用 coqc 校验。</span>
+      </div>
+    </section>
+  </section>
+</main>
+
+<footer class="footer">
+  <span>JIT bailout recovery analyzer · 纯 Python 标准库后端 + 原生前端 · Coq 8.16 证书</span>
+</footer>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
